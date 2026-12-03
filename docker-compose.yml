@@ -1,37 +1,46 @@
+name: tonai-gpts
 services:
   rag:
     build: .
-    image: tungedng2710/tonrag:latest
+    image: tonai-gpts-rag:local
     init: true
+    user: '${TONAI_UID:-1000}:${TONAI_GID:-1000}'
     env_file:
-      - .env
+      - ${TONAI_PROVIDER_ENV:?Run the Docker migration preparation first}
     volumes:
-      - ./data/chroma_dmom:/app/data/chroma_dmom
-      - chroma-model-cache:/root/.cache/chroma
+      - chroma-data:/app/data/chroma
+      - rag-cache:/home/tonai
     environment:
       PYTHONPATH: /app
-      CHROMA_QUERY_MODE: text
-      DMOM_GATEWAY_API_KEY: ${DMOM_GATEWAY_API_KEY:?Use --env-file data/openwebui/deployment.env}
+      HOME: /home/tonai
+      CHROMA_DIR: /app/data/chroma
+      DMOM_GATEWAY_API_KEY: ${DMOM_GATEWAY_API_KEY:?Missing provider key}
     command: python -m uvicorn app.main:app --host 0.0.0.0 --port 17866
     restart: unless-stopped
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:17866/health', timeout=3)"]
-      interval: 30s
+      interval: 15s
       timeout: 5s
       start_period: 15s
-      retries: 3
+      retries: 5
 
   openwebui:
-    image: ghcr.io/open-webui/open-webui:v0.13.5-slim
+    build:
+      context: .
+      dockerfile: deploy/openwebui/Dockerfile
+    image: tonai-gpts-openwebui:0.13.5
     init: true
+    user: '${TONAI_UID:-1000}:${TONAI_GID:-1000}'
     ports:
-      - '7865:8080'
+      - '${TONAI_HTTP_BIND:-0.0.0.0}:${TONAI_HTTP_PORT:-7865}:8080'
     depends_on:
       rag:
         condition: service_healthy
     volumes:
       - openwebui-data:/app/backend/data
     environment:
+      HOME: /app/backend/data/home
+      TONAI_REQUIRE_EXISTING_DATA: 'true'
       WEBUI_AUTH: 'true'
       ENABLE_SIGNUP: 'false'
       DEFAULT_USER_ROLE: pending
@@ -39,18 +48,49 @@ services:
       ENABLE_OPENAI_API: 'true'
       OPENAI_API_BASE_URL: http://rag:17866/v1
       OPENAI_API_KEY: ${DMOM_GATEWAY_API_KEY:?Missing provider key}
-      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?Missing session secret}
-      WEBUI_ADMIN_EMAIL: ${WEBUI_ADMIN_EMAIL:-admin@dmom.local}
-      WEBUI_ADMIN_PASSWORD: ${WEBUI_ADMIN_PASSWORD:?Missing initial admin password}
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?Missing existing session secret}
+      JWT_EXPIRES_IN: 12h
       DEFAULT_MODELS: dmom-rag
       ENABLE_TITLE_GENERATION: 'false'
       ENABLE_TAGS_GENERATION: 'false'
       ENABLE_FOLLOW_UP_GENERATION: 'false'
+      ENABLE_AUTOCOMPLETE_GENERATION: 'false'
+      ENABLE_EVALUATION_ARENA_MODELS: 'false'
+      ENABLE_VERSION_UPDATE_CHECK: 'false'
+      RAG_EMBEDDING_ENGINE: openai
+      RAG_EMBEDDING_MODEL_AUTO_UPDATE: 'false'
+      FORWARDED_ALLOW_IPS: 127.0.0.1
+      CORS_ALLOW_ORIGIN: ${TONAI_ALLOWED_ORIGINS}
       DO_NOT_TRACK: 'true'
       SCARF_NO_ANALYTICS: 'true'
       ANONYMIZED_TELEMETRY: 'false'
     restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 10
 
 volumes:
-  chroma-model-cache:
   openwebui-data:
+    name: tonai-gpts-openwebui-data
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${TONAI_STORAGE_ROOT:?Missing vdb1 storage path}/openwebui
+  chroma-data:
+    name: tonai-gpts-chroma-data
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${TONAI_STORAGE_ROOT}/chroma
+  rag-cache:
+    name: tonai-gpts-rag-cache
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${TONAI_STORAGE_ROOT}/rag-cache

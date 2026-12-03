@@ -45,9 +45,11 @@ def atomic_write(path, content):
 
 
 def prepare_frontend():
-    source = next((ROOT / '.venv-openwebui/lib').glob('python*/site-packages/open_webui/frontend'))
+    source_override = os.getenv('TONAI_FRONTEND_SOURCE')
+    source = Path(source_override) if source_override else next((ROOT / '.venv-openwebui/lib').glob('python*/site-packages/open_webui/frontend'))
     build_id = hashlib.sha256((source / 'index.html').read_bytes()).hexdigest()[:16]
-    target = ROOT / f'data/openwebui/branding/frontend-{build_id}'
+    branding_root = Path(os.getenv('TONAI_BRANDING_DIR', ROOT / 'data/openwebui/branding'))
+    target = branding_root / f'frontend-{build_id}'
 
     def link_or_copy(src, dst):
         try:

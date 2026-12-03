@@ -142,23 +142,25 @@ The public chat app is **TonAI GPTs**, powered by upstream [Open WebUI 0.13.5](h
 Architecture:
 
 - Open WebUI: `0.0.0.0:7865`, native authentication and its own SQLite database.
-- DMOM provider: `127.0.0.1:17866/v1`, a private OpenAI-compatible adapter using a randomly generated bearer key.
+- DMOM provider: `http://rag:17866/v1` on the private Docker network, with a randomly generated bearer key and no published host port.
 - Model: `dmom-rag`; all responses use DMOM retrieval. Source excerpts appear in Open WebUI's native citation cards. Clarification prompts accept a numbered choice or more details.
 - Background model calls for titles, tags, and follow-up suggestions are disabled. The adapter waits for the complete RAG result, then delivers the standard OpenAI SSE response; it does not provide token-by-token generation.
 
-On this host the two services are supervised by the current user's systemd manager:
+On this host both services run in Docker with `restart: unless-stopped`. Persistent user data, vector data, and the embedding cache are on `/dev/vdb1` under `/media/drive-2t/tonai-gpts`:
 
 ```bash
-systemctl --user status dmom-openwebui dmom-rag
-systemctl --user restart dmom-openwebui dmom-rag
-journalctl --user -u dmom-openwebui -u dmom-rag -f
+docker compose --env-file /media/drive-2t/tonai-gpts/secrets/compose.env ps
+docker compose --env-file /media/drive-2t/tonai-gpts/secrets/compose.env logs -f
+python -m deploy.openwebui.migrate_docker verify
 ```
 
-Open `http://localhost:7865`. The initial native admin login is `admin@dmom.local`; the password is in the owner-readable, Git-ignored `data/openwebui/credentials.txt`. Change it in Open WebUI and delete that credentials file. Add users in Open WebUI's Admin Panel; use the Pending role to disable their access. Fresh installations disable public sign-up; an existing installation retains its saved administrator settings. The previous account database is preserved at `data/auth.sqlite3` but is no longer used; Open WebUI manages its own users.
+Open `http://localhost:7865` and use your existing account. The Docker migration preserves users, current passwords, session secrets, chats, uploaded files, roles, and saved provider connections. Add users in Open WebUI's Admin Panel; use the Pending role to disable their access. Existing administrator settings, including sign-up settings, are preserved.
+
+The old native systemd services are disabled, and their original data is retained for recovery. The final cutover backup is recorded in `/media/drive-2t/tonai-gpts/secrets/migration.json`. Do not restart the old native services against stale data while Docker is serving production.
 
 Installation without Docker
 
-Open WebUI requires Python 3.11 or 3.12, separate from the RAG conda environment. This deployment uses the official slim dependency lock and packaged frontend, without installing model runtimes into the shared conda environment:
+For a separate native installation, Open WebUI requires Python 3.11 or 3.12, separate from the RAG conda environment. The native alternative uses the official slim dependency lock and packaged frontend, without installing model runtimes into the shared conda environment:
 
 ```bash
 source /media/drive-2t/miniconda3/etc/profile.d/conda.sh
@@ -171,38 +173,67 @@ systemctl --user enable --now dmom-rag dmom-openwebui
 python deploy/openwebui/configure.py
 ```
 
-After initial provisioning, `configure.py` registers the DMOM model with read access for signed-in members and disables unsupported model capabilities. The installer generates private secrets in `data/openwebui/runtime.json`, installs user service units, and preserves existing settings on rerun. The RAG interpreter is recorded from the active conda environment. Open WebUI data lives in `data/openwebui/storage`; back up that directory and `runtime.json`, separately from `data/chroma_dmom`. Keep the session secret stable. User services start when the user manager starts; unattended boot and operation after logout require user lingering to be enabled by the host administrator.
+After initial provisioning, `configure.py` registers the DMOM model with read access for signed-in members and disables unsupported model capabilities. The installer generates private secrets in `data/openwebui/runtime.json`, installs user service units, and preserves existing settings on rerun. The RAG interpreter is recorded from the active conda environment. Native Open WebUI data lives in `data/openwebui/storage`; back up that directory and `runtime.json`, separately from the configured Chroma directory. After migration the live data is in the vdb1 Docker volumes listed below. Keep the session secret stable. User services start when the user manager starts; unattended boot and operation after logout require user lingering to be enabled by the host administrator.
 
 The provider loads `.env` for the existing vLLM, embeddings, and Chroma settings. Its only endpoints are public `/health`, and bearer-protected `/v1/models` and `/v1/chat/completions`. No custom chat frontend, Gradio app, or old login endpoints are served.
 
-Docker Compose alternative
+Docker migration to vdb1
 
-Docker is not accessible to the current user on this host, so the running installation uses the native services above. With Docker access, the compose configuration provides the same architecture using the official pinned slim image:
+The Compose deployment builds the TonAI-branded Open WebUI 0.13.5 slim image and a private DMOM provider. It uses named Docker volumes with explicit bind-backed directories on the existing `/dev/vdb1` filesystem:
+
+| Docker volume | Host directory | Container mount |
+| --- | --- | --- |
+| `tonai-gpts-openwebui-data` | `/media/drive-2t/tonai-gpts/openwebui` | `/app/backend/data` |
+| `tonai-gpts-chroma-data` | `/media/drive-2t/tonai-gpts/chroma` | `/app/data/chroma` |
+| `tonai-gpts-rag-cache` | `/media/drive-2t/tonai-gpts/rag-cache` | `/home/tonai` |
+
+No disk formatting, remount, or global Docker storage change is needed. Both containers run as the host user's UID/GID, and only Open WebUI exposes a host port (7865). The provider's container Chroma version matches the current native database runtime (1.5.9).
+
+Activate `tungn197` and prepare while the native services are still running:
 
 ```bash
-# Stop the native services before binding port 7865 in Docker.
-systemctl --user stop dmom-openwebui dmom-rag
-docker compose --env-file data/openwebui/deployment.env up --build -d
+python -m deploy.openwebui.migrate_docker prepare
 ```
 
-Compose uses a separate `openwebui-data` volume for its own accounts and chats. It does not automatically import the native database. The RAG container has no published port; only Open WebUI is exposed on 7865. Model downloads and local document/audio processing are outside this slim deployment; DMOM uses the existing Chroma store and external generation service.
+Preparation creates consistent SQLite backups, copies uploads and vector data to vdb1, preserves the existing session secret and provider keys, and validates Compose. It changes only the copied DMOM provider URL to `http://rag:17866/v1` and translates native upload paths. Other provider connections, accounts, role settings, and chats remain intact. Secrets are stored in the owner-readable `/media/drive-2t/tonai-gpts/secrets/` directory, outside Git.
+
+Once this user can access the Docker daemon:
+
+```bash
+python -m deploy.openwebui.migrate_docker deploy
+python -m deploy.openwebui.migrate_docker verify
+```
+
+Deployment builds and tests the containers on the loopback-only staging port 17865. It then pauses the native services, takes a final backup to capture changes made during staging, refreshes the migrated data, verifies the containers again, and switches Open WebUI to port 7865. Successful cutover disables the old user services. A cutover failure restarts the untouched native installation; the Docker copies and all backups are retained.
+
+The container refuses to start if the migrated database or users are missing. The migration never creates a replacement administrator or resets passwords. Migrated saved Open WebUI settings take precedence over environment defaults, including user-configured sign-up and provider settings.
+
+Manage the Docker deployment with:
+
+```bash
+docker compose --env-file /media/drive-2t/tonai-gpts/secrets/compose.env ps
+docker compose --env-file /media/drive-2t/tonai-gpts/secrets/compose.env logs -f
+docker compose --env-file /media/drive-2t/tonai-gpts/secrets/compose.env up -d --build
+```
+
+Backups and migration verification records live under `/media/drive-2t/tonai-gpts/backups/` and `secrets/migration.json`. Do not remove volumes or resume the old native services after production use without migrating the newer Docker data back first.
 
 Validation
 
 ```bash
 conda activate tungn197
-python -m pytest checks/test_gateway.py -q
+python -m pytest checks/test_gateway.py checks/test_docker_migration.py -q
 python checks/openwebui_scroll.py
 ```
 
 License
 
-Open WebUI is installed unmodified with its upstream license and branding. This repository does not add a new license for its original RAG code.
+The upstream Open WebUI build and license are retained; TonAI branding is applied through a deployment overlay under the small-scale branding exception. This repository does not add a new license for its original RAG code.
 
 Branding
 
-The native deployment uses the supplied [TonAI brand pack](https://github.com/tungedng2710/tungedng2710.github.io/tree/main/public/assets/brand_assets), copied into `assets/tonai/`. `deploy/openwebui/branding.py` creates a frontend overlay with the supplied favicon and light/dark splash logos. Root-level icons, default user/model fallback images, notification icons, and PWA icons also use TonAI assets; personal uploaded avatars are preserved. The frontend uses a versioned asset namespace so existing browser caches fetch the replacements. The wrapper sets the app and PWA name to **TonAI GPTs**. The installed upstream build is retained, and branding is reapplied on each service restart.
+Both deployment methods use the supplied [TonAI brand pack](https://github.com/tungedng2710/tungedng2710.github.io/tree/main/public/assets/brand_assets), copied into `assets/tonai/`. `deploy/openwebui/branding.py` creates a frontend overlay with the supplied favicon and light/dark splash logos. Root-level icons, default user/model fallback images, notification icons, and PWA icons also use TonAI assets; personal uploaded avatars are preserved. The frontend uses a versioned asset namespace so existing browser caches fetch the replacements. The wrapper sets the app and PWA name to **TonAI GPTs**. The installed upstream build is retained, and branding is reapplied on each service restart.
 
-This deployment had two accounts when the branding was applied; customization uses the upstream license's small-scale branding exception. Revisit the upstream branding terms if access grows beyond its 50-person rolling-30-day threshold. The Compose alternative currently uses the stock upstream image; the native service uses the branded overlay.
+This deployment had two accounts when the branding was applied; customization uses the upstream license's small-scale branding exception. Revisit the upstream branding terms if access grows beyond its 50-person rolling-30-day threshold. The native and Docker services both use the branded overlay.
 
 The branding deployment keeps `DATA_DIR`, the session secret, uploaded files, credentials, and all existing conversations. A consistent pre-deployment SQLite backup and data-preservation fingerprints are stored under `data/openwebui/backups/` (Git-ignored).
