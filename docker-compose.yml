@@ -1,28 +1,56 @@
 services:
-  app:
+  rag:
     build: .
     image: tungedng2710/tonrag:latest
-    container_name: tonrag-app
     init: true
-    ports:
-      - "7865:7865"
     env_file:
       - .env
     volumes:
-      - ./data:/app/data
+      - ./data/chroma_dmom:/app/data/chroma_dmom
       - chroma-model-cache:/root/.cache/chroma
     environment:
-      - PYTHONPATH=/app
-      - UVICORN_WORKERS=1
-      - CHROMA_QUERY_MODE=text
-    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 7865
+      PYTHONPATH: /app
+      CHROMA_QUERY_MODE: text
+      DMOM_GATEWAY_API_KEY: ${DMOM_GATEWAY_API_KEY:?Use --env-file data/openwebui/deployment.env}
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 17866
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7865/health', timeout=3)"]
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:17866/health', timeout=3)"]
       interval: 30s
       timeout: 5s
       start_period: 15s
       retries: 3
 
+  openwebui:
+    image: ghcr.io/open-webui/open-webui:v0.13.5-slim
+    init: true
+    ports:
+      - '7865:8080'
+    depends_on:
+      rag:
+        condition: service_healthy
+    volumes:
+      - openwebui-data:/app/backend/data
+    environment:
+      WEBUI_AUTH: 'true'
+      ENABLE_SIGNUP: 'false'
+      DEFAULT_USER_ROLE: pending
+      ENABLE_OLLAMA_API: 'false'
+      ENABLE_OPENAI_API: 'true'
+      OPENAI_API_BASE_URL: http://rag:17866/v1
+      OPENAI_API_KEY: ${DMOM_GATEWAY_API_KEY:?Missing provider key}
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?Missing session secret}
+      WEBUI_ADMIN_EMAIL: ${WEBUI_ADMIN_EMAIL:-admin@dmom.local}
+      WEBUI_ADMIN_PASSWORD: ${WEBUI_ADMIN_PASSWORD:?Missing initial admin password}
+      DEFAULT_MODELS: dmom-rag
+      ENABLE_TITLE_GENERATION: 'false'
+      ENABLE_TAGS_GENERATION: 'false'
+      ENABLE_FOLLOW_UP_GENERATION: 'false'
+      DO_NOT_TRACK: 'true'
+      SCARF_NO_ANALYTICS: 'true'
+      ANONYMIZED_TELEMETRY: 'false'
+    restart: unless-stopped
+
 volumes:
   chroma-model-cache:
+  openwebui-data:

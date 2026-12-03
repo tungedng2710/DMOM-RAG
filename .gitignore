@@ -143,3 +143,8 @@ lib_pponnxcr
 test*
 webapp/rtsp_url.json
 data/
+
+# Keep API security regression checks.
+!checks/test_*.py
+
+.venv-openwebui/

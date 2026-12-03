@@ -1,0 +1,15 @@
+[Unit]
+Description=Private DMOM RAG provider
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+ExecStart=@PYTHON@ @ROOT@/deploy/openwebui/run.py gateway
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

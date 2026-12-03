@@ -20,13 +20,13 @@ RUN pip install --no-cache-dir --upgrade pip \
 COPY . .
 
 # Expose FastAPI port
-EXPOSE 7865
+EXPOSE 17866
 
 # Default environment (can be overridden by docker-compose env_file)
-ENV HOST=0.0.0.0 PORT=7865
+ENV HOST=0.0.0.0 PORT=17866
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7865/health', timeout=3)" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:17866/health', timeout=3)" || exit 1
 
 # Start the FastAPI app
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7865"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "17866"]

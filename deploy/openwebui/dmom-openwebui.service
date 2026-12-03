@@ -1,0 +1,16 @@
+[Unit]
+Description=Open WebUI for DMOM chat
+After=network-online.target dmom-rag.service
+Wants=dmom-rag.service
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+ExecStart=@PYTHON@ @ROOT@/deploy/openwebui/run.py webui
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
