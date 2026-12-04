@@ -6,9 +6,9 @@ This project builds a Retrieval Augmented Generation (RAG) pipeline over the `tu
 
 ## Demo
 
-[Open the live DMOM Health AI demo](https://chat.tonai-lab.io.vn)
+[Open the live TonAI GPTs demo](https://chat.tonai-lab.io.vn/)
 
-[![DMOM Health AI in Open WebUI](assets/demo_openwebui.png)](https://chat.tonai-lab.io.vn)
+[![TonAI GPTs in Open WebUI](assets/demo_openwebui.png)](https://chat.tonai-lab.io.vn/)
 
 Key choices:
 - Vector DB: Chroma (local persistent store)
